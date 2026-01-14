@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CSV Sheet Editor</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: "Segoe UI", Tahoma, sans-serif;
+      }
+
+      body {
+        margin: 0;
+        background: #f7f7f9;
+        color: #1d1d1f;
+      }
+
+      header {
+        background: #1d1d1f;
+        color: #fff;
+        padding: 1.5rem 2rem;
+      }
+
+      main {
+        padding: 2rem;
+        max-width: 1100px;
+        margin: 0 auto;
+      }
+
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-bottom: 1.5rem;
+        align-items: center;
+      }
+
+      select,
+      button,
+      input {
+        padding: 0.5rem 0.75rem;
+        border-radius: 6px;
+        border: 1px solid #c9c9cf;
+        font-size: 0.95rem;
+      }
+
+      button {
+        background: #2f5bea;
+        color: #fff;
+        border: none;
+        cursor: pointer;
+      }
+
+      button.secondary {
+        background: #e6e6eb;
+        color: #1d1d1f;
+      }
+
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+
+      .status {
+        margin-left: auto;
+        font-weight: 600;
+        color: #2f5bea;
+      }
+
+      .sheet {
+        background: #fff;
+        border-radius: 12px;
+        padding: 1.5rem;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        overflow: auto;
+      }
+
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        min-width: 600px;
+      }
+
+      th,
+      td {
+        border: 1px solid #d9d9de;
+        padding: 0.5rem;
+        text-align: left;
+        min-width: 120px;
+      }
+
+      th {
+        background: #f1f2f6;
+        font-weight: 600;
+      }
+
+      td {
+        background: #fff;
+      }
+
+      td[contenteditable="true"]:focus,
+      th[contenteditable="true"]:focus {
+        outline: 2px solid #2f5bea;
+        background: #eef2ff;
+      }
+
+      footer {
+        margin-top: 2rem;
+        color: #666;
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>CSV Sheet Editor</h1>
+      <p>Edit CSV files with a lightweight, spreadsheet-style UI.</p>
+    </header>
+    <main>
+      <div class="toolbar">
+        <label>
+          File
+          <select id="fileSelect"></select>
+        </label>
+        <button id="newFile">New file</button>
+        <button id="addRow" class="secondary">Add row</button>
+        <button id="addColumn" class="secondary">Add column</button>
+        <button id="save" disabled>Save</button>
+        <span class="status" id="status"></span>
+      </div>
+      <section class="sheet">
+        <table>
+          <thead id="sheetHead"></thead>
+          <tbody id="sheetBody"></tbody>
+        </table>
+      </section>
+      <footer>
+        Tip: Click any cell to edit, then press Save to update the CSV on disk.
+      </footer>
+    </main>
+    <script>
+      const fileSelect = document.getElementById("fileSelect");
+      const statusEl = document.getElementById("status");
+      const headEl = document.getElementById("sheetHead");
+      const bodyEl = document.getElementById("sheetBody");
+      const saveButton = document.getElementById("save");
+      const addRowButton = document.getElementById("addRow");
+      const addColumnButton = document.getElementById("addColumn");
+      const newFileButton = document.getElementById("newFile");
+
+      let activeFile = "";
+
+      const setStatus = (message) => {
+        statusEl.textContent = message;
+      };
+
+      const createCell = (value, isHeader = false) => {
+        const cell = document.createElement(isHeader ? "th" : "td");
+        cell.contentEditable = "true";
+        cell.textContent = value ?? "";
+        return cell;
+      };
+
+      const renderTable = (headers, rows) => {
+        headEl.innerHTML = "";
+        bodyEl.innerHTML = "";
+        const headerRow = document.createElement("tr");
+        headers.forEach((header) => headerRow.appendChild(createCell(header, true)));
+        headEl.appendChild(headerRow);
+        rows.forEach((row) => {
+          const rowEl = document.createElement("tr");
+          row.forEach((cell) => rowEl.appendChild(createCell(cell)));
+          bodyEl.appendChild(rowEl);
+        });
+        saveButton.disabled = false;
+      };
+
+      const loadFiles = async () => {
+        const response = await fetch("/api/files");
+        const data = await response.json();
+        fileSelect.innerHTML = "";
+        if (data.files.length === 0) {
+          const option = document.createElement("option");
+          option.value = "";
+          option.textContent = "No files yet";
+          fileSelect.appendChild(option);
+          saveButton.disabled = true;
+          renderTable(["Column A", "Column B"], [["", ""]]);
+          activeFile = "";
+          return;
+        }
+        data.files.forEach((file) => {
+          const option = document.createElement("option");
+          option.value = file;
+          option.textContent = file;
+          fileSelect.appendChild(option);
+        });
+        activeFile = data.files[0];
+        fileSelect.value = activeFile;
+        await loadFile(activeFile);
+      };
+
+      const loadFile = async (name) => {
+        if (!name) {
+          return;
+        }
+        setStatus("Loading...");
+        const response = await fetch(`/api/file?name=${encodeURIComponent(name)}`);
+        if (!response.ok) {
+          setStatus("Failed to load file.");
+          return;
+        }
+        const data = await response.json();
+        renderTable(data.headers, data.rows);
+        setStatus("");
+      };
+
+      const gatherTableData = () => {
+        const headers = Array.from(headEl.querySelectorAll("th")).map((cell) =>
+          cell.textContent.trim()
+        );
+        const rows = Array.from(bodyEl.querySelectorAll("tr")).map((row) =>
+          Array.from(row.querySelectorAll("td")).map((cell) => cell.textContent.trim())
+        );
+        return { headers, rows };
+      };
+
+      const saveFile = async () => {
+        if (!activeFile) {
+          setStatus("Create or select a file first.");
+          return;
+        }
+        setStatus("Saving...");
+        const payload = gatherTableData();
+        const response = await fetch(`/api/file?name=${encodeURIComponent(activeFile)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          }
+        );
+        if (response.ok) {
+          setStatus("Saved!");
+        } else {
+          setStatus("Save failed.");
+        }
+      };
+
+      const addRow = () => {
+        const columnCount = headEl.querySelectorAll("th").length || 1;
+        const rowEl = document.createElement("tr");
+        for (let i = 0; i < columnCount; i += 1) {
+          rowEl.appendChild(createCell(""));
+        }
+        bodyEl.appendChild(rowEl);
+      };
+
+      const addColumn = () => {
+        const headerCell = createCell(`Column ${headEl.children[0]?.children.length + 1 || 1}`,
+          true
+        );
+        let headerRow = headEl.querySelector("tr");
+        if (!headerRow) {
+          headerRow = document.createElement("tr");
+          headEl.appendChild(headerRow);
+        }
+        headerRow.appendChild(headerCell);
+        bodyEl.querySelectorAll("tr").forEach((row) => {
+          row.appendChild(createCell(""));
+        });
+      };
+
+      const createNewFile = async () => {
+        const name = prompt("Enter a new CSV filename (e.g. data.csv):");
+        if (!name) {
+          return;
+        }
+        activeFile = name.endsWith(".csv") ? name : `${name}.csv`;
+        renderTable(["Column A", "Column B"], [["", ""]]);
+        await saveFile();
+        await loadFiles();
+      };
+
+      fileSelect.addEventListener("change", async (event) => {
+        activeFile = event.target.value;
+        await loadFile(activeFile);
+      });
+
+      saveButton.addEventListener("click", saveFile);
+      addRowButton.addEventListener("click", addRow);
+      addColumnButton.addEventListener("click", addColumn);
+      newFileButton.addEventListener("click", createNewFile);
+
+      loadFiles();
+    </script>
+  </body>
+</html>
